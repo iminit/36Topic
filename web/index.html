@@ -188,6 +188,7 @@ label.field input:focus,label.field select:focus{border-color:var(--brand2)}
   <div class="topbar">
     <div class="logo">36<span>·</span>话题 <span style="font-size:13px;font-weight:600;color:var(--ink-soft)">小三六</span></div>
     <div class="pill">
+      <button class="icon-btn" id="btn-summary" title="今日小结">📝</button>
       <button class="icon-btn" id="btn-deck" title="抽话题卡">🎴</button>
       <button class="icon-btn" id="btn-settings" title="设置">⚙️</button>
     </div>
@@ -281,7 +282,29 @@ label.field input:focus,label.field select:focus{border-color:var(--brand2)}
       <div class="sw on" id="swTTS"></div></div>
     <div class="toggle"><div><b>自动接力聆听</b><br/><small style="color:var(--ink-soft);font-size:12px">AI 说完自动开麦，真正语音对语音</small></div>
       <div class="sw on" id="swAuto"></div></div>
-    <label class="field"><span>朗读语音</span><select id="voiceSel"></select></label>
+
+    <label class="field"><span>语音引擎</span>
+      <select id="ttsEngine">
+        <option value="browser">浏览器语音（免费 · 即时）</option>
+        <option value="cloud">自然语音（云端 TTS · 更像真人）</option>
+      </select>
+      <div class="hint">「自然语音」会用上面的 API 调用 <code>/audio/speech</code>（OpenAI 等支持；DeepSeek/Kimi 暂不支持时会自动回退浏览器语音）。两种引擎都会<b>边生成边朗读</b>，几乎没有等待。</div></label>
+
+    <label class="field" id="browserVoiceField"><span>浏览器朗读语音</span><select id="voiceSel"></select></label>
+
+    <div id="cloudVoiceField" class="hidden">
+      <label class="field"><span>云端音色</span>
+        <select id="ttsVoice">
+          <option value="nova">Nova（温柔女声）</option>
+          <option value="shimmer">Shimmer（明亮女声）</option>
+          <option value="alloy">Alloy（中性）</option>
+          <option value="fable">Fable（温暖）</option>
+          <option value="echo">Echo（沉稳男声）</option>
+          <option value="onyx">Onyx（低沉男声）</option>
+        </select></label>
+      <label class="field"><span>云端 TTS 模型</span>
+        <input id="ttsModel" placeholder="tts-1（或 gpt-4o-mini-tts）" /></label>
+    </div>
 
     <button class="btn primary" id="saveBtn">保存并开始 ✨</button>
   </div>
@@ -306,6 +329,24 @@ label.field input:focus,label.field select:focus{border-color:var(--brand2)}
   </div>
   <div class="counter" id="f2fCounter"></div>
   <p style="opacity:.55;font-size:12px;margin-top:18px;max-width:300px">轮流抽卡、轮流回答。把刚才和小三六练过的，说给对面的人听 💛</p>
+</div>
+
+<!-- ============ 今日小结卡片 ============ -->
+<div class="overlay hidden" id="summary">
+  <div class="sheet" style="text-align:center;padding:18px">
+    <div id="summaryLoading">
+      <div class="typing" style="justify-content:center;margin:24px 0"><i></i><i></i><i></i></div>
+      <p class="sub" style="margin:0">小三六正在为你写今天的小结… 💭</p>
+    </div>
+    <div id="summaryDone" class="hidden">
+      <img id="summaryImg" alt="今日小结" style="width:100%;max-width:340px;border-radius:20px;box-shadow:var(--shadow);display:block;margin:0 auto 14px"/>
+      <div style="display:flex;gap:8px">
+        <button class="btn primary" id="summarySave" style="margin-top:0">⬇ 保存图片</button>
+        <button class="btn ghost" id="summaryCopy" style="margin-top:0">📋 复制文字</button>
+      </div>
+      <button class="btn ghost" id="summaryClose" style="margin-top:8px">关闭</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -442,7 +483,7 @@ setInterval(()=>{ const l=$("#eyeL"),r=$("#eyeR"); if(!l)return;
 }, 4200);
 
 /* ============================================================
-   语音合成 (TTS)
+   语音合成 (TTS) —— 低延迟：边生成边朗读 + 双引擎（浏览器 / 云端）
    ============================================================ */
 let voices=[];
 function loadVoices(){
@@ -455,16 +496,68 @@ function loadVoices(){
 }
 if(window.speechSynthesis){ speechSynthesis.onvoiceschanged=loadVoices; loadVoices(); }
 
-function speak(text, onend){
-  if(!S.cfg.tts || !window.speechSynthesis){ onend&&onend(); return; }
-  speechSynthesis.cancel();
-  const u=new SpeechSynthesisUtterance(text.replace(/[*#`>_~]/g,""));
+const clean = t => t.replace(/[*#`>_~]/g,"").trim();
+function useCloudTTS(){ return S.cfg.tts && S.cfg.ttsEngine==="cloud" && S.cfg.apiKey && !S.demo; }
+
+/* ---- 句子切分器：把流式文本切成可朗读的小句，立刻送入朗读队列 ---- */
+function makeChunker(emit){
+  let ptr=0, full="";
+  const BREAK="。！？!?；;…\n";
+  return {
+    feed(text){ full=text;
+      for(let i=ptr;i<full.length;i++){
+        if(BREAK.includes(full[i])){ const seg=clean(full.slice(ptr,i+1)); if(seg) emit(seg); ptr=i+1; }
+      }
+      if(full.length-ptr>42){ const seg=clean(full.slice(ptr)); if(seg){emit(seg); ptr=full.length;} }
+    },
+    flush(){ const seg=clean(full.slice(ptr)); if(seg) emit(seg); ptr=full.length; }
+  };
+}
+
+/* ---- 朗读队列（带云端音频预取，播放与下载边播边取，几乎无停顿）---- */
+let spQueue=[], spPlaying=false, spStreamOpen=false, spDoneCb=null, curAudio=null;
+function speakReset(onDone){ stopSpeaking(); spStreamOpen=true; spDoneCb=onDone||null; }
+function speakPush(text){
+  text=clean(text); if(!text || !S.cfg.tts) return;
+  const item={text};
+  if(useCloudTTS()) item.audio=fetchTTS(text).catch(()=>null); // 预取，失败回退浏览器语音
+  spQueue.push(item);
+  if(!spPlaying) playNext();
+}
+function speakEndStream(){ spStreamOpen=false; if(!spPlaying && spQueue.length===0) finishSpeak(); }
+function finishSpeak(){ const cb=spDoneCb; spDoneCb=null; if(!S.listening) setState("idle"); cb&&cb(); }
+function playNext(){
+  if(spQueue.length===0){ spPlaying=false; if(!spStreamOpen) finishSpeak(); return; }
+  spPlaying=true; S.speaking=true; setState("speaking");
+  const item=spQueue.shift();
+  if(item.audio){
+    item.audio.then(aud=>{
+      if(!aud) return browserSpeak(item.text, playNext);
+      curAudio=aud; aud.onended=()=>{curAudio=null;playNext();}; aud.onerror=()=>{curAudio=null;playNext();};
+      aud.play().catch(()=>{curAudio=null;browserSpeak(item.text,playNext);});
+    });
+  } else browserSpeak(item.text, playNext);
+}
+function browserSpeak(text, after){
+  if(!window.speechSynthesis){ after&&after(); return; }
+  const u=new SpeechSynthesisUtterance(text);
   const v=voices[S.cfg.voiceIdx]||voices[0]; if(v){u.voice=v;u.lang=v.lang;} else u.lang="zh-CN";
-  u.rate=1.02; u.pitch=1.08;
-  S.speaking=true; setState("speaking");
-  u.onend=()=>{ S.speaking=false; setState("idle"); onend&&onend(); };
-  u.onerror=()=>{ S.speaking=false; setState("idle"); onend&&onend(); };
+  u.rate=1.04; u.pitch=1.08;
+  u.onend=()=>after&&after(); u.onerror=()=>after&&after();
   speechSynthesis.speak(u);
+}
+async function fetchTTS(text){
+  const url=(S.cfg.baseUrl||"https://api.openai.com/v1").replace(/\/$/,"")+"/audio/speech";
+  const r=await fetch(url,{method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+S.cfg.apiKey},
+    body:JSON.stringify({model:S.cfg.ttsModel||"tts-1",voice:S.cfg.ttsVoice||"nova",input:text,response_format:"mp3",speed:1.05})});
+  if(!r.ok) throw new Error("tts "+r.status);
+  const blob=await r.blob(); return new Audio(URL.createObjectURL(blob));
+}
+function stopSpeaking(){
+  if(window.speechSynthesis) speechSynthesis.cancel();
+  if(curAudio){ try{curAudio.pause();}catch(e){} curAudio=null; }
+  spQueue=[]; spPlaying=false; spStreamOpen=false; S.speaking=false;
 }
 
 /* ============================================================
@@ -493,7 +586,7 @@ function initRec(){
   return r;
 }
 function startListen(){
-  if(S.speaking) speechSynthesis.cancel();
+  stopSpeaking();
   if(!SR){ toast("此浏览器不支持语音输入，请用文字或换 Chrome"); $("#input").focus(); return; }
   if(recActive) return;
   rec = rec||initRec();
@@ -506,31 +599,36 @@ function stopListen(){ if(rec&&recActive){ try{rec.stop();}catch(e){} } }
    ============================================================ */
 async function sendMessage(text){
   if(!text) return;
+  stopSpeaking();
   addMsg("user", text);
   S.messages.push({role:"user",content:text});
   const typing=addTyping(); setState("thinking","让我想想… 🤔");
 
-  let reply="";
-  try{
-    if(S.demo || !S.cfg.apiKey){ reply = await demoReply(text); }
-    else { reply = await callAI(typing); }
-  }catch(err){
-    reply = "哎呀，连接出了点问题：" + (err.message||err) + "\n（可以去⚙️检查一下 API 设置）";
-  }
-  typing.remove();
-  if(!S.demo && S.cfg.apiKey){
-    // streaming 已实时渲染，reply 已含全文
-  }
-  const node = addMsg("assistant", reply);
-  S.messages.push({role:"assistant",content:reply});
-
-  speak(reply, ()=>{
-    if(S.cfg.autoListen && SR && !S.demo) setTimeout(startListen, 350);
+  // 开启一次朗读会话：朗读全部结束后，自动接力开麦
+  speakReset(()=>{
+    if(S.cfg.autoListen && SR && !S.demo) setTimeout(startListen, 300);
     else setState("idle","到你了，点麦克风或打字～");
   });
+
+  let reply="";
+  try{
+    if(S.demo || !S.cfg.apiKey){
+      reply = await demoReply(text);
+      typing.remove(); addMsg("assistant", reply);
+      speakPush(reply); speakEndStream();
+    } else {
+      reply = await callAI(typing);   // 内部边渲染、边把小句送入朗读队列
+      speakEndStream();
+    }
+  }catch(err){
+    reply = "哎呀，连接出了点问题：" + (err.message||err) + "\n（可以去⚙️检查一下 API 设置）";
+    typing.remove(); addMsg("assistant", reply);
+    speakPush(reply); speakEndStream();
+  }
+  S.messages.push({role:"assistant",content:reply});
 }
 
-/* ---- 调用 OpenAI 兼容接口（流式） ---- */
+/* ---- 调用 OpenAI 兼容接口（流式）：边渲染边朗读 ---- */
 async function callAI(typingNode){
   const url = (S.cfg.baseUrl||"https://api.openai.com/v1").replace(/\/$/,"") + "/chat/completions";
   const body = {
@@ -543,8 +641,8 @@ async function callAI(typingNode){
     body: JSON.stringify(body) });
   if(!resp.ok){ const t=await resp.text().catch(()=> ""); throw new Error("HTTP "+resp.status+" "+t.slice(0,120)); }
 
-  // 流式渲染
   let node=null, acc="";
+  const chunker = makeChunker(seg=>speakPush(seg));  // 每凑成一小句立刻朗读
   const reader=resp.body.getReader(), dec=new TextDecoder(); let buf="";
   while(true){
     const {done,value}=await reader.read(); if(done) break;
@@ -554,11 +652,12 @@ async function callAI(typingNode){
       const s=line.trim(); if(!s.startsWith("data:")) continue;
       const data=s.slice(5).trim(); if(data==="[DONE]") continue;
       try{ const j=JSON.parse(data); const delta=j.choices?.[0]?.delta?.content||"";
-        if(delta){ if(!node){ typingNode.remove(); node=addMsg("assistant",""); } acc+=delta; node.textContent=acc; chat.scrollTop=chat.scrollHeight; }
+        if(delta){ if(!node){ typingNode.remove(); node=addMsg("assistant",""); } acc+=delta; node.textContent=acc; chunker.feed(acc); chat.scrollTop=chat.scrollHeight; }
       }catch(e){}
     }
   }
-  if(node) node.remove(); // 交给 sendMessage 统一再渲染（保证 speak/历史一致）
+  chunker.flush();
+  if(!node){ typingNode.remove(); addMsg("assistant", acc||"（没有收到回复，检查下模型名称是否正确？）"); }
   return acc || "（没有收到回复，检查下模型名称是否正确？）";
 }
 
@@ -662,6 +761,11 @@ function renderPresets(){
     box.appendChild(b);
   });
 }
+function syncVoiceFields(){
+  const cloud = $("#ttsEngine").value==="cloud";
+  $("#cloudVoiceField").classList.toggle("hidden", !cloud);
+  $("#browserVoiceField").classList.toggle("hidden", cloud);
+}
 function openSettings(){
   $("#settings").classList.remove("hidden");
   $("#baseUrl").value=S.cfg.baseUrl||"";
@@ -669,10 +773,14 @@ function openSettings(){
   $("#apiKey").value=S.cfg.apiKey||"";
   $("#swTTS").classList.toggle("on", S.cfg.tts!==false);
   $("#swAuto").classList.toggle("on", S.cfg.autoListen!==false);
-  renderPresets(); loadVoices();
+  $("#ttsEngine").value=S.cfg.ttsEngine||"browser";
+  $("#ttsVoice").value=S.cfg.ttsVoice||"nova";
+  $("#ttsModel").value=S.cfg.ttsModel||"tts-1";
+  renderPresets(); loadVoices(); syncVoiceFields();
 }
 $("#swTTS").onclick=function(){ this.classList.toggle("on"); };
 $("#swAuto").onclick=function(){ this.classList.toggle("on"); };
+$("#ttsEngine").onchange=syncVoiceFields;
 
 $("#testBtn").onclick=async function(){
   const st=$("#testStatus"); st.className="status"; st.textContent="测试中…";
@@ -694,6 +802,9 @@ $("#saveBtn").onclick=function(){
   S.cfg.tts=$("#swTTS").classList.contains("on");
   S.cfg.autoListen=$("#swAuto").classList.contains("on");
   S.cfg.voiceIdx=$("#voiceSel").value;
+  S.cfg.ttsEngine=$("#ttsEngine").value;
+  S.cfg.ttsVoice=$("#ttsVoice").value;
+  S.cfg.ttsModel=$("#ttsModel").value.trim()||"tts-1";
   save();
   S.demo = !S.cfg.apiKey;
   $("#settings").classList.add("hidden");
@@ -711,7 +822,123 @@ function kickoff(custom){
     : "嗨，我是小三六～（现在是演示模式）填一个 API Key 我就能真正陪你聊啦。先随便和我说句话试试？");
   addMsg("assistant", hi);
   S.messages.push({role:"assistant",content:hi});
-  speak(hi, ()=> setState("idle","点麦克风，或打字和我聊～"));
+  speakReset(()=> setState("idle","点麦克风，或打字和我聊～"));
+  speakPush(hi); speakEndStream();
+}
+
+/* ============================================================
+   今日小结卡片 —— 聊完生成一张可保存的图片
+   ============================================================ */
+async function callAIOnce(messages, temp){
+  const url=(S.cfg.baseUrl||"https://api.openai.com/v1").replace(/\/$/,"")+"/chat/completions";
+  const r=await fetch(url,{method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+S.cfg.apiKey},
+    body:JSON.stringify({model:S.cfg.model||"gpt-4o-mini",messages,temperature:temp??0.7,stream:false})});
+  if(!r.ok){ const t=await r.text().catch(()=>""); throw new Error("HTTP "+r.status+" "+t.slice(0,120)); }
+  const j=await r.json(); return j.choices?.[0]?.message?.content||"";
+}
+function parseJSON(text){
+  let s=text.replace(/```json|```/g,"").trim();
+  const a=s.indexOf("{"), b=s.lastIndexOf("}");
+  if(a>=0&&b>a) s=s.slice(a,b+1);
+  return JSON.parse(s);
+}
+const SUMMARY_PROMPT = `请阅读我们刚才的对话，以「小三六」的身份，为用户写一张温暖的"今日小结"卡片。只输出 JSON，不要任何多余文字：
+{"title":"一句话标题（≤12字，温柔有诗意）","cares":["关键词","关键词","关键词"],"insight":"一句温柔的观察（≤40字）","quote":"从用户说过的话里挑最打动人的一句，可精简（≤30字）","next":"一句温柔的鼓励或可以接着探索的方向（≤30字）"}
+cares 为用户真正在乎的东西，2~4个，每个≤5字。`;
+
+async function generateSummary(){
+  const userTurns=S.messages.filter(m=>m.role==="user").length;
+  if(userTurns<2){ toast("再多聊几句，我才好帮你总结哦～"); return; }
+  stopSpeaking();
+  $("#summary").classList.remove("hidden");
+  $("#summaryLoading").classList.remove("hidden");
+  $("#summaryDone").classList.add("hidden");
+  let data;
+  try{
+    if(S.demo || !S.cfg.apiKey){
+      await new Promise(r=>setTimeout(r,800));
+      const q=S.messages.find(m=>m.role==="user");
+      data={title:"今天，你愿意敞开心扉",cares:["真诚","自我","联结"],
+        insight:"你愿意停下来，认真看看自己心里的声音——这很珍贵。",
+        quote:(q?q.content:"我们聊了很多").slice(0,30),
+        next:"明天，试着把今天想到的，说给一个你信任的人听。"};
+    } else {
+      const txt=await callAIOnce([{role:"system",content:SUMMARY_PROMPT},
+        ...S.messages.filter(m=>m.role!=="system").slice(-20)],0.7);
+      data=parseJSON(txt);
+    }
+  }catch(e){ toast("生成失败："+e.message); $("#summary").classList.add("hidden"); return; }
+
+  const url=drawSummaryCard(data);
+  $("#summaryImg").src=url;
+  $("#summary").dataset.text =
+    `【今日小结 · 小三六】\n${data.title}\n\n你在乎的：${(data.cares||[]).join(" · ")}\n\n${data.insight}\n\n「${data.quote}」\n\n✨ ${data.next}`;
+  $("#summaryLoading").classList.add("hidden");
+  $("#summaryDone").classList.remove("hidden");
+}
+
+/* 用 Canvas 画卡片（自包含、可直接下载 PNG） */
+function drawSummaryCard(d){
+  const W=720,H=1000,c=document.createElement("canvas"); c.width=W;c.height=H;
+  const x=c.getContext("2d");
+  const g=x.createLinearGradient(0,0,W,H);
+  g.addColorStop(0,"#fff7fb");g.addColorStop(.5,"#ffe9f2");g.addColorStop(1,"#e3f1ff");
+  x.fillStyle=g; roundRect(x,0,0,W,H,0); x.fill();
+  // 顶部装饰
+  x.font="64px serif"; x.textAlign="center"; x.fillText("🌼",W/2,120);
+  x.fillStyle="#33304a"; x.font="bold 44px -apple-system,'PingFang SC',sans-serif";
+  wrapText(x,d.title||"今日小结",W/2,200,W-120,52);
+  const dt=new Date(); const ds=`${dt.getFullYear()}.${String(dt.getMonth()+1).padStart(2,"0")}.${String(dt.getDate()).padStart(2,"0")}`;
+  x.fillStyle="#b09abf"; x.font="22px -apple-system,sans-serif";
+  x.fillText("今日小结 · "+ds,W/2,250);
+  // 你在乎的（chips）
+  let y=320;
+  x.fillStyle="#ff7eb6"; x.font="bold 24px sans-serif"; x.textAlign="left";
+  x.fillText("你在乎的",80,y); y+=30;
+  let cx=80;
+  (d.cares||[]).slice(0,4).forEach(t=>{
+    x.font="bold 26px sans-serif"; const w=x.measureText(t).width+44;
+    if(cx+w>W-80){cx=80;y+=64;}
+    x.fillStyle="#ffffff"; roundRect(x,cx,y,w,50,25); x.fill();
+    x.fillStyle="#ff5b7f"; x.fillText(t,cx+22,y+33); cx+=w+14;
+  });
+  y+=110;
+  // insight
+  x.fillStyle="#5b5570"; x.font="28px -apple-system,sans-serif"; x.textAlign="left";
+  y=wrapText(x,d.insight||"",80,y,W-160,44)+50;
+  // quote box
+  const qx=80,qw=W-160;
+  x.fillStyle="rgba(255,255,255,.75)"; const qy=y;
+  x.font="26px -apple-system,sans-serif";
+  const qLines=measureWrap(x,"「"+(d.quote||"")+"」",qw-60);
+  const qh=qLines.length*42+50;
+  roundRect(x,qx,qy,qw,qh,20); x.fill();
+  x.fillStyle="#ff7eb6"; x.fillRect(qx,qy,6,qh);
+  x.fillStyle="#6b6786"; let ly=qy+44;
+  qLines.forEach(line=>{ x.fillText(line,qx+34,ly); ly+=42; });
+  y=qy+qh+56;
+  // next
+  x.fillStyle="#7ca8ff"; x.font="bold 26px sans-serif";
+  y=wrapText(x,"✨ "+(d.next||""),80,y,W-160,40);
+  // footer
+  x.fillStyle="#c8bcd6"; x.font="22px sans-serif"; x.textAlign="center";
+  x.fillText("小三六 · 36个话题 · AI 对话伙伴",W/2,H-50);
+  return c.toDataURL("image/png");
+}
+function roundRect(x,X,Y,W,H,r){ x.beginPath();
+  x.moveTo(X+r,Y); x.arcTo(X+W,Y,X+W,Y+H,r); x.arcTo(X+W,Y+H,X,Y+H,r);
+  x.arcTo(X,Y+H,X,Y,r); x.arcTo(X,Y,X+W,Y,r); x.closePath(); }
+function measureWrap(ctx,text,maxW){
+  const lines=[]; let line="";
+  for(const ch of text){ if(ch==="\n"){lines.push(line);line="";continue;}
+    if(ctx.measureText(line+ch).width>maxW){lines.push(line);line=ch;} else line+=ch; }
+  if(line) lines.push(line); return lines;
+}
+function wrapText(ctx,text,X,Y,maxW,lh){
+  const center=ctx.textAlign==="center";
+  measureWrap(ctx,text,maxW).forEach((line,i)=>ctx.fillText(line,X,Y+i*lh));
+  return Y+measureWrap(ctx,text,maxW).length*lh;
 }
 
 /* ============================================================
@@ -724,6 +951,11 @@ $("#input").addEventListener("input",autoGrow);
 function autoGrow(){ const t=$("#input"); t.style.height="auto"; t.style.height=Math.min(t.scrollHeight,96)+"px"; }
 $("#btn-deck").onclick=()=>drawTopic();
 $("#btn-settings").onclick=openSettings;
+$("#btn-summary").onclick=generateSummary;
+$("#summaryClose").onclick=()=>$("#summary").classList.add("hidden");
+$("#summarySave").onclick=()=>{ const a=document.createElement("a");
+  a.href=$("#summaryImg").src; a.download="今日小结.png"; a.click(); };
+$("#summaryCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText($("#summary").dataset.text||""); toast("已复制文字 ✨"); }catch(e){ toast("复制失败，可长按图片保存"); } };
 
 $("#welcomeStart").onclick=()=>{ $("#welcome").classList.add("hidden"); openSettings(); };
 $("#welcomeDemo").onclick=()=>{ $("#welcome").classList.add("hidden"); S.demo=true; kickoff(); };
