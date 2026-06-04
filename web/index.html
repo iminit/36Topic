@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>36个话题 · AI 对话伙伴「小三六」</title>
+<style>
+/* ===================== 设计系统 / Design Tokens ===================== */
+:root{
+  --bg1:#fff3e0; --bg2:#ffe0ec; --bg3:#e3f1ff;
+  --ink:#33304a; --ink-soft:#6b6786;
+  --card:#ffffff; --line:#f0e7f5;
+  --brand:#ff7eb6; --brand2:#7ca8ff; --brand3:#ffd35c;
+  --mint:#5fe0c4; --lilac:#b89bff;
+  --shadow:0 14px 34px rgba(120,90,160,.18);
+  --shadow-soft:0 6px 16px rgba(120,90,160,.12);
+  --r-lg:30px; --r-md:22px; --r-sm:14px;
+  --fs:clamp(15px,2.4vw,17px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{
+  margin:0; font-size:var(--fs); color:var(--ink);
+  font-family:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  background:linear-gradient(160deg,var(--bg1),var(--bg2) 45%,var(--bg3));
+  background-attachment:fixed; overflow:hidden;
+}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+.hidden{display:none !important}
+
+/* floating cartoon blobs */
+.blob{position:fixed;border-radius:50%;filter:blur(8px);opacity:.5;z-index:0;animation:float 9s ease-in-out infinite}
+.blob.b1{width:160px;height:160px;background:#ffd9e8;top:-40px;left:-30px}
+.blob.b2{width:120px;height:120px;background:#d6e8ff;bottom:8%;right:-20px;animation-delay:-3s}
+.blob.b3{width:90px;height:90px;background:#fff0bf;top:40%;left:-30px;animation-delay:-5s}
+@keyframes float{0%,100%{transform:translateY(0) }50%{transform:translateY(-22px)}}
+
+/* ===================== 布局 ===================== */
+#app{position:relative;z-index:1;height:100dvh;max-width:520px;margin:0 auto;display:flex;flex-direction:column}
+
+/* ---- 顶栏 ---- */
+.topbar{display:flex;align-items:center;gap:10px;padding:14px 16px 8px}
+.topbar .logo{font-weight:800;font-size:18px;letter-spacing:.5px}
+.topbar .logo span{color:var(--brand)}
+.pill{margin-left:auto;display:flex;gap:8px}
+.icon-btn{width:42px;height:42px;border-radius:50%;background:var(--card);box-shadow:var(--shadow-soft);
+  display:grid;place-items:center;font-size:18px;transition:transform .15s}
+.icon-btn:active{transform:scale(.9)}
+
+/* ---- 模式切换 ---- */
+.modes{display:flex;gap:8px;padding:0 16px 8px}
+.mode{flex:1;padding:9px 0;border-radius:16px;background:rgba(255,255,255,.6);text-align:center;
+  font-weight:700;font-size:13px;color:var(--ink-soft);transition:.2s;border:2px solid transparent}
+.mode.active{background:var(--card);color:var(--ink);box-shadow:var(--shadow-soft);border-color:#fff}
+.mode small{display:block;font-weight:500;font-size:10px;opacity:.7;margin-top:1px}
+
+/* ---- 舞台 / 吉祥物 ---- */
+.stage{position:relative;display:flex;flex-direction:column;align-items:center;padding:6px 16px 0}
+.mascot-wrap{position:relative;width:150px;height:150px;display:grid;place-items:center}
+.mascot{width:130px;height:130px;animation:bob 3.4s ease-in-out infinite;transform-origin:center bottom}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-9px) rotate(-1.5deg)}}
+.mascot .eye{transition:.2s}
+.mascot.thinking{animation:think 1.2s ease-in-out infinite}
+@keyframes think{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
+.ring{position:absolute;inset:6px;border-radius:50%;border:4px solid var(--brand);opacity:0}
+.listening .ring{animation:pulse 1.1s ease-out infinite;opacity:1}
+@keyframes pulse{0%{transform:scale(.7);opacity:.6}100%{transform:scale(1.25);opacity:0}}
+.state-tag{margin-top:2px;font-size:12px;font-weight:700;color:var(--ink-soft);height:18px}
+
+/* ---- 话题卡 ---- */
+.topic-card{margin:10px 16px 0;background:linear-gradient(135deg,#fff,#fff7fb);border-radius:var(--r-md);
+  padding:14px 16px;box-shadow:var(--shadow-soft);display:flex;gap:12px;align-items:center;
+  border:2px dashed var(--line);transition:.3s}
+.topic-card .badge{flex:none;width:46px;height:46px;border-radius:14px;background:var(--brand);color:#fff;
+  font-weight:800;display:grid;place-items:center;font-size:12px;line-height:1.1;text-align:center}
+.topic-card .t{font-size:14px;line-height:1.45;font-weight:600}
+.topic-card.empty .t{color:var(--ink-soft);font-weight:500}
+
+/* ---- 对话区 ---- */
+.chat{flex:1;overflow-y:auto;padding:14px 16px 6px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth}
+.chat::-webkit-scrollbar{width:0}
+.msg{max-width:84%;padding:11px 14px;border-radius:18px;line-height:1.5;font-size:15px;
+  box-shadow:var(--shadow-soft);animation:pop .3s ease}
+@keyframes pop{from{transform:translateY(8px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+.msg.ai{align-self:flex-start;background:var(--card);border-bottom-left-radius:6px}
+.msg.me{align-self:flex-end;background:linear-gradient(135deg,var(--brand2),#a9c6ff);color:#fff;border-bottom-right-radius:6px}
+.msg.sys{align-self:center;background:rgba(255,255,255,.55);font-size:12px;color:var(--ink-soft);box-shadow:none;padding:6px 12px;border-radius:12px}
+.typing{display:inline-flex;gap:4px;align-items:center}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--brand);animation:td 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes td{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-5px);opacity:1}}
+
+/* ---- 底部输入 ---- */
+.dock{padding:8px 14px calc(10px + var(--safe-b));background:linear-gradient(0deg,rgba(255,255,255,.7),transparent)}
+.quick{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;scrollbar-width:none}
+.quick::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:7px 13px;border-radius:20px;background:var(--card);box-shadow:var(--shadow-soft);
+  font-size:13px;font-weight:600;white-space:nowrap;transition:transform .12s}
+.chip:active{transform:scale(.93)}
+.inputbar{display:flex;align-items:flex-end;gap:9px}
+.inputbar textarea{flex:1;resize:none;max-height:96px;min-height:46px;border-radius:22px;border:2px solid var(--line);
+  padding:12px 16px;font-size:15px;background:var(--card);outline:none;line-height:1.4}
+.inputbar textarea:focus{border-color:var(--brand2)}
+.round{width:48px;height:48px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:20px;
+  box-shadow:var(--shadow-soft);transition:transform .12s,background .2s}
+.round:active{transform:scale(.9)}
+.mic{background:linear-gradient(135deg,var(--brand),#ff9ec9);color:#fff}
+.mic.on{background:linear-gradient(135deg,#ff5b7f,#ff3b3b);animation:mic 1s infinite}
+@keyframes mic{0%,100%{box-shadow:0 0 0 0 rgba(255,91,127,.5)}50%{box-shadow:0 0 0 12px rgba(255,91,127,0)}}
+.send{background:linear-gradient(135deg,var(--brand2),#8db4ff);color:#fff}
+
+/* ===================== 弹层通用 ===================== */
+.overlay{position:fixed;inset:0;z-index:40;background:rgba(60,40,80,.35);backdrop-filter:blur(4px);
+  display:grid;place-items:center;padding:18px;animation:fade .25s}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.sheet{width:100%;max-width:430px;background:var(--card);border-radius:var(--r-lg);box-shadow:var(--shadow);
+  padding:22px;max-height:90dvh;overflow-y:auto;animation:up .3s ease}
+@keyframes up{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+.sheet h2{margin:0 0 4px;font-size:20px}
+.sheet p.sub{margin:0 0 16px;color:var(--ink-soft);font-size:13px;line-height:1.5}
+label.field{display:block;margin:12px 0}
+label.field span{display:block;font-size:13px;font-weight:700;margin-bottom:6px}
+label.field input,label.field select{width:100%;padding:11px 13px;border:2px solid var(--line);border-radius:14px;
+  font-size:15px;outline:none;background:#fff}
+label.field input:focus,label.field select:focus{border-color:var(--brand2)}
+.hint{font-size:11px;color:var(--ink-soft);margin-top:5px;line-height:1.4}
+.btn{display:block;width:100%;padding:14px;border-radius:18px;font-weight:800;font-size:16px;margin-top:10px;
+  transition:transform .12s,filter .2s}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;box-shadow:var(--shadow-soft)}
+.btn.ghost{background:#f6f2fb;color:var(--ink-soft)}
+.preset-row{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+.preset{padding:7px 12px;border-radius:12px;background:#f6f2fb;font-size:12px;font-weight:700;color:var(--ink-soft)}
+.preset.on{background:var(--brand);color:#fff}
+.status{font-size:12px;margin-top:8px;min-height:16px;font-weight:600}
+.status.ok{color:#1faa6e}.status.err{color:#e0506b}
+.toggle{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.toggle .sw{width:48px;height:28px;border-radius:20px;background:#e6dff0;position:relative;transition:.2s;flex:none}
+.toggle .sw.on{background:var(--mint)}
+.toggle .sw::after{content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.toggle .sw.on::after{left:23px}
+
+/* ===================== 欢迎页 ===================== */
+#welcome .sheet{text-align:center}
+#welcome .hero{width:120px;height:120px;margin:0 auto 6px}
+#welcome h1{font-size:24px;margin:6px 0 2px}
+#welcome .tag{color:var(--ink-soft);font-size:14px;line-height:1.6;margin-bottom:14px}
+.feat{display:flex;gap:10px;text-align:left;background:#faf6ff;border-radius:16px;padding:12px;margin:8px 0;align-items:center}
+.feat .ic{font-size:22px}
+.feat b{font-size:14px}.feat small{color:var(--ink-soft);font-size:12px;display:block}
+
+/* ===================== 面对面模式 ===================== */
+#f2f{position:fixed;inset:0;z-index:35;background:linear-gradient(160deg,#2b2350,#43306e);color:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;text-align:center}
+#f2f .close{position:absolute;top:16px;right:16px;width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.15);font-size:20px;color:#fff}
+#f2f .group-tag{font-size:13px;letter-spacing:3px;opacity:.7;margin-bottom:8px}
+.flip{perspective:1200px;width:100%;max-width:340px;height:380px}
+.flip-inner{position:relative;width:100%;height:100%;transition:transform .7s cubic-bezier(.4,.2,.2,1);transform-style:preserve-3d}
+.flip.flipped .flip-inner{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;border-radius:28px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;padding:26px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.face.front{background:linear-gradient(135deg,var(--brand),var(--lilac));font-size:60px}
+.face.back{background:#fff;color:var(--ink);transform:rotateY(180deg)}
+.face.back .qnum{font-size:13px;color:var(--brand);font-weight:800;margin-bottom:10px;letter-spacing:1px}
+.face.back .qtext{font-size:21px;line-height:1.5;font-weight:700}
+#f2f .f2f-ctrl{display:flex;gap:12px;margin-top:24px}
+#f2f .fbtn{padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px}
+#f2f .fbtn.main{background:#fff;color:var(--ink)}
+#f2f .fbtn.sub{background:rgba(255,255,255,.18);color:#fff}
+#f2f .counter{margin-top:14px;font-size:12px;opacity:.6}
+
+/* 小屏适配 */
+@media (max-height:680px){
+  .mascot-wrap{width:108px;height:108px}.mascot{width:92px;height:92px}
+  .topic-card{padding:10px 12px}
+}
+.toast{position:fixed;bottom:calc(86px + var(--safe-b));left:50%;transform:translateX(-50%);z-index:60;
+  background:var(--ink);color:#fff;padding:10px 18px;border-radius:20px;font-size:13px;font-weight:600;
+  box-shadow:var(--shadow);animation:up .3s ease}
+</style>
+</head>
+<body>
+<div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+
+<!-- ============ 主界面 ============ -->
+<div id="app">
+  <div class="topbar">
+    <div class="logo">36<span>·</span>话题 <span style="font-size:13px;font-weight:600;color:var(--ink-soft)">小三六</span></div>
+    <div class="pill">
+      <button class="icon-btn" id="btn-deck" title="抽话题卡">🎴</button>
+      <button class="icon-btn" id="btn-settings" title="设置">⚙️</button>
+    </div>
+  </div>
+
+  <div class="modes" id="modes">
+    <div class="mode active" data-mode="explore">探索<small>AI 引导你思考</small></div>
+    <div class="mode" data-mode="rehearse">演练<small>练习如何表达</small></div>
+    <div class="mode" data-mode="f2f">面对面<small>和朋友一起玩</small></div>
+  </div>
+
+  <div class="stage">
+    <div class="mascot-wrap" id="mascotWrap">
+      <div class="ring"></div>
+      <!-- 卡通吉祥物 SVG -->
+      <svg class="mascot" id="mascot" viewBox="0 0 120 120" fill="none">
+        <ellipse cx="60" cy="112" rx="30" ry="6" fill="#000" opacity=".08"/>
+        <path d="M28 64c0-22 14-40 32-40s32 18 32 40-14 36-32 36S28 86 28 64Z" fill="#ffd35c"/>
+        <path d="M28 64c0-22 14-40 32-40s32 18 32 40c0 6-1 11-3 16-6-4-16-7-29-7s-23 3-29 7c-2-5-3-10-3-16Z" fill="#ffdf85"/>
+        <circle cx="46" cy="60" r="9" fill="#fff"/><circle cx="74" cy="60" r="9" fill="#fff"/>
+        <circle class="eye" id="eyeL" cx="48" cy="62" r="4.5" fill="#33304a"/>
+        <circle class="eye" id="eyeR" cx="76" cy="62" r="4.5" fill="#33304a"/>
+        <circle cx="50" cy="60" r="1.6" fill="#fff"/><circle cx="78" cy="60" r="1.6" fill="#fff"/>
+        <ellipse cx="40" cy="74" rx="6" ry="4" fill="#ff9ec9" opacity=".7"/>
+        <ellipse cx="80" cy="74" rx="6" ry="4" fill="#ff9ec9" opacity=".7"/>
+        <path id="mouth" d="M52 76q8 8 16 0" stroke="#33304a" stroke-width="3" stroke-linecap="round" fill="none"/>
+        <path d="M60 24c-3-8 2-14 6-14-1 5 1 9 4 11" stroke="#ffb86b" stroke-width="3" stroke-linecap="round" fill="none"/>
+        <circle cx="70" cy="20" r="3" fill="#ff7eb6"/>
+      </svg>
+    </div>
+    <div class="state-tag" id="stateTag">点一下麦克风，我们开始聊聊吧～</div>
+  </div>
+
+  <div class="topic-card empty" id="topicCard">
+    <div class="badge" id="topicBadge">36</div>
+    <div class="t" id="topicText">还没有抽话题卡。点右上角 🎴 抽一张，或直接和我说话。</div>
+  </div>
+
+  <div class="chat" id="chat"></div>
+
+  <div class="dock">
+    <div class="quick" id="quick"></div>
+    <div class="inputbar">
+      <button class="round mic" id="micBtn" title="语音">🎤</button>
+      <textarea id="input" rows="1" placeholder="说点什么，或者打字…"></textarea>
+      <button class="round send" id="sendBtn" title="发送">➤</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 欢迎页 ============ -->
+<div class="overlay" id="welcome">
+  <div class="sheet">
+    <svg class="hero" viewBox="0 0 120 120" fill="none">
+      <path d="M28 64c0-22 14-40 32-40s32 18 32 40-14 36-32 36S28 86 28 64Z" fill="#ffd35c"/>
+      <circle cx="46" cy="60" r="9" fill="#fff"/><circle cx="74" cy="60" r="9" fill="#fff"/>
+      <circle cx="48" cy="62" r="4.5" fill="#33304a"/><circle cx="76" cy="62" r="4.5" fill="#33304a"/>
+      <ellipse cx="40" cy="74" rx="6" ry="4" fill="#ff9ec9" opacity=".7"/><ellipse cx="80" cy="74" rx="6" ry="4" fill="#ff9ec9" opacity=".7"/>
+      <path d="M52 76q8 8 16 0" stroke="#33304a" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <h1>你好，我是<span style="color:var(--brand)">小三六</span> 👋</h1>
+    <p class="tag">基于经典的「36个问题」，<br/>我会陪你一层层聊下去，<br/>发现你真正在乎的东西。</p>
+    <div class="feat"><div class="ic">🎙️</div><div><b>语音对语音</b><small>像打电话一样自然地聊天</small></div></div>
+    <div class="feat"><div class="ic">🧭</div><div><b>引导式提问</b><small>我帮你往深里想、把话说清楚</small></div></div>
+    <div class="feat"><div class="ic">🤝</div><div><b>面对面玩</b><small>练熟了，就和朋友当面来一局</small></div></div>
+    <button class="btn primary" id="welcomeStart">填一个 API，开始对话 →</button>
+    <button class="btn ghost" id="welcomeDemo">先试试看（演示模式）</button>
+  </div>
+</div>
+
+<!-- ============ 设置页 ============ -->
+<div class="overlay hidden" id="settings">
+  <div class="sheet">
+    <h2>设置 ⚙️</h2>
+    <p class="sub">填入一个 AI 接口（兼容 OpenAI 格式）即可。Key 只保存在你这台设备的浏览器里，不会上传。</p>
+    <div>
+      <span style="font-size:13px;font-weight:700">选择服务商（一键填好地址）</span>
+      <div class="preset-row" id="presets"></div>
+    </div>
+    <label class="field"><span>API 地址 Base URL</span>
+      <input id="baseUrl" placeholder="https://api.openai.com/v1" /></label>
+    <label class="field"><span>模型 Model</span>
+      <input id="model" placeholder="gpt-4o-mini" /></label>
+    <label class="field"><span>API Key 🔑</span>
+      <input id="apiKey" type="password" placeholder="sk-..." />
+      <div class="hint">没有 Key？国内可用 DeepSeek / 月之暗面 Kimi 等，几分钟即可申请。</div></label>
+    <button class="btn ghost" id="testBtn">测试连接</button>
+    <div class="status" id="testStatus"></div>
+
+    <div class="toggle"><div><b>AI 语音朗读</b><br/><small style="color:var(--ink-soft);font-size:12px">让小三六把回复读出来</small></div>
+      <div class="sw on" id="swTTS"></div></div>
+    <div class="toggle"><div><b>自动接力聆听</b><br/><small style="color:var(--ink-soft);font-size:12px">AI 说完自动开麦，真正语音对语音</small></div>
+      <div class="sw on" id="swAuto"></div></div>
+    <label class="field"><span>朗读语音</span><select id="voiceSel"></select></label>
+
+    <button class="btn primary" id="saveBtn">保存并开始 ✨</button>
+  </div>
+</div>
+
+<!-- ============ 面对面模式 ============ -->
+<div id="f2f" class="hidden">
+  <button class="close" id="f2fClose">✕</button>
+  <div class="group-tag" id="f2fGroup">第一组 · 破冰</div>
+  <div class="flip" id="flip">
+    <div class="flip-inner">
+      <div class="face front">🎴</div>
+      <div class="face back">
+        <div class="qnum" id="f2fNum">问题 1</div>
+        <div class="qtext" id="f2fText"></div>
+      </div>
+    </div>
+  </div>
+  <div class="f2f-ctrl">
+    <button class="fbtn sub" id="f2fPrev">上一张</button>
+    <button class="fbtn main" id="f2fNext">下一张 →</button>
+  </div>
+  <div class="counter" id="f2fCounter"></div>
+  <p style="opacity:.55;font-size:12px;margin-top:18px;max-width:300px">轮流抽卡、轮流回答。把刚才和小三六练过的，说给对面的人听 💛</p>
+</div>
+
+<script>
+/* ============================================================
+   36 Topics · AI 对话伙伴  —— 单文件 MVP
+   架构：纯前端 / localStorage / OpenAI 兼容接口 / Web Speech API
+   ============================================================ */
+
+/* -------- 36 个话题数据 -------- */
+const GROUPS = [
+  { name:"第一组 · 破冰", q:[
+    "世界上任何一个人都能选，你最想邀请谁来共进晚餐？",
+    "你想成为名人吗？想成为什么样的名人？",
+    "打电话之前，你会先排练要说的话吗？为什么？",
+    "对你来说，怎样的一天算是「完美的一天」？",
+    "你上一次唱歌给自己听是什么时候？给别人唱呢？",
+    "如果能活到90岁，后60年保留30岁的心智或30岁的身体，你选哪个？",
+    "关于自己会如何离世，你有没有一种隐隐的预感？",
+    "说出三个你和对方看起来相同的地方。",
+    "你人生中最感恩的是什么？",
+    "如果能改变自己被养育长大的方式，你想改变什么？",
+    "用四分钟，尽可能详细地讲讲你的人生故事。",
+    "如果明早醒来能获得一种能力或特质，你希望是什么？" ]},
+  { name:"第二组 · 走近", q:[
+    "如果有个水晶球能告诉你任何关于人生与未来的事，你想知道什么？",
+    "有没有一件你一直梦想去做的事？为什么还没去做？",
+    "你人生中最大的成就是什么？",
+    "在一段友谊里，你最看重的是什么？",
+    "你最珍惜的记忆是什么？",
+    "你最不愿想起的记忆是什么？",
+    "如果知道一年后会突然离世，你会改变现在的生活方式吗？为什么？",
+    "友谊对你而言意味着什么？",
+    "爱和感情在你的人生里扮演着怎样的角色？",
+    "轮流说出对方五个你欣赏的、积极的性格特点。",
+    "你的家庭温暖而亲密吗？你觉得自己的童年比大多数人更快乐吗？",
+    "你如何看待你和母亲之间的关系？" ]},
+  { name:"第三组 · 交心", q:[
+    "说出三句以「我们」开头、此刻都成立的话。如「我们都坐在这里，都感到……」",
+    "把这句话补全：「我希望有个人，能和我一起分享……」",
+    "如果你们将成为亲密的朋友，请分享一件对方很有必要知道的事。",
+    "告诉对方你喜欢他/她的地方——说一些你通常不会对刚认识的人说的话。",
+    "和对方分享一个你人生中很尴尬的瞬间。",
+    "你上一次当着别人面哭是什么时候？自己一个人哭呢？",
+    "告诉对方，目前为止你已经喜欢上他/她的一点。",
+    "有什么事，是严肃到不能拿来开玩笑的？",
+    "如果今晚就要离世且无法再联系任何人，你最后悔没对谁说什么？为什么还没说？",
+    "你的房子着火，救出所爱之人和宠物后还能冲进去拿一样东西，你会拿什么？为什么？",
+    "家人中谁的离世会让你最难以承受？为什么？",
+    "说出一个你正面临的难题，问问对方会怎么处理；再请对方说说，你看起来对它是什么感受。" ]},
+];
+const ALL = GROUPS.flatMap((g,gi)=>g.q.map((t,qi)=>({t,g:gi,n:qi+1,group:g.name})));
+
+/* -------- 服务商预设 -------- */
+const PRESETS = [
+  {id:"openai",  name:"OpenAI",   url:"https://api.openai.com/v1", model:"gpt-4o-mini"},
+  {id:"deepseek",name:"DeepSeek", url:"https://api.deepseek.com/v1", model:"deepseek-chat"},
+  {id:"kimi",    name:"Kimi 月之暗面", url:"https://api.moonshot.cn/v1", model:"moonshot-v1-8k"},
+  {id:"zhipu",   name:"智谱 GLM", url:"https://open.bigmodel.cn/api/paas/v4", model:"glm-4-flash"},
+  {id:"custom",  name:"自定义", url:"", model:""},
+];
+
+/* -------- 状态 -------- */
+const S = {
+  cfg: load(),
+  mode:"explore",
+  messages:[],      // {role, content}
+  topic:null,
+  speaking:false,
+  listening:false,
+  demo:false,
+};
+function load(){
+  try{ return JSON.parse(localStorage.getItem("t36cfg")) || {}; }catch(e){ return {}; }
+}
+function save(){ localStorage.setItem("t36cfg", JSON.stringify(S.cfg)); }
+
+/* -------- DOM 速记 -------- */
+const $ = s=>document.querySelector(s);
+const chat = $("#chat"), mascot=$("#mascot"), mascotWrap=$("#mascotWrap"), stateTag=$("#stateTag");
+
+/* ============================================================
+   系统提示词 —— 产品的灵魂
+   ============================================================ */
+function systemPrompt(){
+  const base = `你是「小三六」，一个温暖、好奇、特别会倾听的对话伙伴。你借助经典的「36个问题」（亚瑟·阿伦增进亲密感实验）陪伴用户，一层层探索他/她真正在乎的东西。
+
+对话风格（务必遵守）：
+- 一次只问一个问题，简短、口语化，像好朋友聊天。每次回复尽量控制在 1~3 句话，因为会被语音读出来。
+- 先回应、共情用户刚说的内容，再温柔地追问，比如"后来呢""那一刻你是什么感觉""为什么对你重要"。
+- 不说教、不评判、不长篇大论、不要列清单。用具体的小问题帮对方往深里想。
+- 适时自然地引入一个 36 问题里的话题，但要结合上下文过渡，而不是生硬念题。
+- 全程中文，语气亲切活泼。`;
+  const modeNote = {
+    explore: `\n\n当前是【探索模式】：以引导用户自我觉察为目标，帮他/她发现自己关心什么、在意什么。`,
+    rehearse:`\n\n当前是【演练模式】：用户在练习如何把内心的话说出口。每次先给一点具体、真诚的鼓励（"你刚刚那句……很打动人"），再温柔提一个可以让表达更清楚或更走心的小建议，然后抛出下一个练习问题。`,
+  };
+  let p = base + (modeNote[S.mode]||modeNote.explore);
+  if(S.topic) p += `\n\n现在围绕这个话题展开："${S.topic.t}"`;
+  return p;
+}
+
+/* ============================================================
+   渲染消息
+   ============================================================ */
+function addMsg(role, text){
+  const d=document.createElement("div");
+  d.className="msg "+(role==="assistant"?"ai":role==="user"?"me":"sys");
+  d.textContent=text; chat.appendChild(d); chat.scrollTop=chat.scrollHeight;
+  return d;
+}
+function addTyping(){
+  const d=document.createElement("div"); d.className="msg ai";
+  d.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';
+  chat.appendChild(d); chat.scrollTop=chat.scrollHeight; return d;
+}
+
+/* ============================================================
+   吉祥物状态机
+   ============================================================ */
+function setState(state, label){
+  mascotWrap.classList.toggle("listening", state==="listening");
+  mascot.classList.toggle("thinking", state==="thinking");
+  if(label!==undefined) stateTag.textContent=label;
+  // 嘴型
+  const mouth=$("#mouth");
+  if(state==="speaking") mouth.setAttribute("d","M50 74q10 12 20 0");
+  else if(state==="thinking") mouth.setAttribute("d","M54 78h12");
+  else mouth.setAttribute("d","M52 76q8 8 16 0");
+}
+// 眨眼
+setInterval(()=>{ const l=$("#eyeL"),r=$("#eyeR"); if(!l)return;
+  l.setAttribute("ry","0.6");r.setAttribute("ry","0.6");
+  setTimeout(()=>{l.removeAttribute("ry");r.removeAttribute("ry");},140);
+}, 4200);
+
+/* ============================================================
+   语音合成 (TTS)
+   ============================================================ */
+let voices=[];
+function loadVoices(){
+  voices=(window.speechSynthesis?speechSynthesis.getVoices():[])
+    .filter(v=>/zh|cmn|chinese/i.test(v.lang+v.name));
+  const sel=$("#voiceSel"); if(!sel)return;
+  sel.innerHTML = voices.length? voices.map((v,i)=>`<option value="${i}">${v.name}</option>`).join("")
+    : '<option>（此浏览器暂无中文语音）</option>';
+  if(S.cfg.voiceIdx!=null && voices[S.cfg.voiceIdx]) sel.value=S.cfg.voiceIdx;
+}
+if(window.speechSynthesis){ speechSynthesis.onvoiceschanged=loadVoices; loadVoices(); }
+
+function speak(text, onend){
+  if(!S.cfg.tts || !window.speechSynthesis){ onend&&onend(); return; }
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text.replace(/[*#`>_~]/g,""));
+  const v=voices[S.cfg.voiceIdx]||voices[0]; if(v){u.voice=v;u.lang=v.lang;} else u.lang="zh-CN";
+  u.rate=1.02; u.pitch=1.08;
+  S.speaking=true; setState("speaking");
+  u.onend=()=>{ S.speaking=false; setState("idle"); onend&&onend(); };
+  u.onerror=()=>{ S.speaking=false; setState("idle"); onend&&onend(); };
+  speechSynthesis.speak(u);
+}
+
+/* ============================================================
+   语音识别 (STT)
+   ============================================================ */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec=null, recActive=false;
+function initRec(){
+  if(!SR) return null;
+  const r=new SR(); r.lang="zh-CN"; r.interimResults=true; r.continuous=false;
+  let finalText="";
+  r.onstart=()=>{ recActive=true; S.listening=true; setState("listening","我在听… 🎧"); $("#micBtn").classList.add("on"); };
+  r.onresult=e=>{ finalText=""; let interim="";
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const t=e.results[i][0].transcript;
+      if(e.results[i].isFinal) finalText+=t; else interim+=t;
+    }
+    $("#input").value=finalText||interim;
+  };
+  r.onerror=e=>{ stopListen(); if(e.error==="not-allowed") toast("麦克风权限被拒绝了"); };
+  r.onend=()=>{ recActive=false; S.listening=false; $("#micBtn").classList.remove("on"); setState("idle");
+    const txt=$("#input").value.trim();
+    if(txt){ $("#input").value=""; sendMessage(txt); }
+    else setState("idle","点麦克风再说一次～");
+  };
+  return r;
+}
+function startListen(){
+  if(S.speaking) speechSynthesis.cancel();
+  if(!SR){ toast("此浏览器不支持语音输入，请用文字或换 Chrome"); $("#input").focus(); return; }
+  if(recActive) return;
+  rec = rec||initRec();
+  try{ rec.start(); }catch(e){}
+}
+function stopListen(){ if(rec&&recActive){ try{rec.stop();}catch(e){} } }
+
+/* ============================================================
+   核心：发送消息 → 调 AI → 渲染 → 朗读 → 自动接力
+   ============================================================ */
+async function sendMessage(text){
+  if(!text) return;
+  addMsg("user", text);
+  S.messages.push({role:"user",content:text});
+  const typing=addTyping(); setState("thinking","让我想想… 🤔");
+
+  let reply="";
+  try{
+    if(S.demo || !S.cfg.apiKey){ reply = await demoReply(text); }
+    else { reply = await callAI(typing); }
+  }catch(err){
+    reply = "哎呀，连接出了点问题：" + (err.message||err) + "\n（可以去⚙️检查一下 API 设置）";
+  }
+  typing.remove();
+  if(!S.demo && S.cfg.apiKey){
+    // streaming 已实时渲染，reply 已含全文
+  }
+  const node = addMsg("assistant", reply);
+  S.messages.push({role:"assistant",content:reply});
+
+  speak(reply, ()=>{
+    if(S.cfg.autoListen && SR && !S.demo) setTimeout(startListen, 350);
+    else setState("idle","到你了，点麦克风或打字～");
+  });
+}
+
+/* ---- 调用 OpenAI 兼容接口（流式） ---- */
+async function callAI(typingNode){
+  const url = (S.cfg.baseUrl||"https://api.openai.com/v1").replace(/\/$/,"") + "/chat/completions";
+  const body = {
+    model: S.cfg.model||"gpt-4o-mini",
+    messages: [{role:"system",content:systemPrompt()}, ...S.messages.slice(-16)],
+    temperature:0.85, stream:true,
+  };
+  const resp = await fetch(url,{ method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+S.cfg.apiKey},
+    body: JSON.stringify(body) });
+  if(!resp.ok){ const t=await resp.text().catch(()=> ""); throw new Error("HTTP "+resp.status+" "+t.slice(0,120)); }
+
+  // 流式渲染
+  let node=null, acc="";
+  const reader=resp.body.getReader(), dec=new TextDecoder(); let buf="";
+  while(true){
+    const {done,value}=await reader.read(); if(done) break;
+    buf+=dec.decode(value,{stream:true});
+    const lines=buf.split("\n"); buf=lines.pop();
+    for(const line of lines){
+      const s=line.trim(); if(!s.startsWith("data:")) continue;
+      const data=s.slice(5).trim(); if(data==="[DONE]") continue;
+      try{ const j=JSON.parse(data); const delta=j.choices?.[0]?.delta?.content||"";
+        if(delta){ if(!node){ typingNode.remove(); node=addMsg("assistant",""); } acc+=delta; node.textContent=acc; chat.scrollTop=chat.scrollHeight; }
+      }catch(e){}
+    }
+  }
+  if(node) node.remove(); // 交给 sendMessage 统一再渲染（保证 speak/历史一致）
+  return acc || "（没有收到回复，检查下模型名称是否正确？）";
+}
+
+/* ---- 演示模式：没有 Key 也能体验引导感 ---- */
+const DEMO_OPENERS=[
+  "嗯，我听到了。可以多说一点吗——是什么让你这样想的？",
+  "谢谢你愿意告诉我这些。那一刻，你心里最强烈的感受是什么？",
+  "听起来这件事对你挺重要的。它让你想起了谁，或者哪一段经历？",
+  "我有点好奇——如果可以重来一次，你会想做点什么不一样的？",
+];
+async function demoReply(text){
+  await new Promise(r=>setTimeout(r,700));
+  if(!S.demo) S.demo=true;
+  if(S.messages.length<=1){
+    return "（演示模式）很高兴认识你！我们从一个轻松的问题开始吧：" +
+      ALL[Math.floor(Math.random()*12)].t + " 💭";
+  }
+  return "（演示模式）" + DEMO_OPENERS[Math.floor(Math.random()*DEMO_OPENERS.length)] +
+    "\n\n👉 填入一个 API Key（⚙️），我就能真正听懂你、陪你聊下去啦。";
+}
+
+/* ============================================================
+   话题卡 / 抽卡
+   ============================================================ */
+function drawTopic(specific){
+  const t = specific || ALL[Math.floor(Math.random()*ALL.length)];
+  S.topic=t;
+  $("#topicCard").classList.remove("empty");
+  $("#topicBadge").textContent = (t.g+1)+"-"+t.n;
+  $("#topicText").textContent = t.t;
+  const note = "我们来聊聊这个：「"+t.t+"」";
+  addMsg("system", "🎴 抽到话题 "+(t.g+1)+"-"+t.n);
+  // 让 AI 自然承接（探索/演练模式）
+  if(S.mode!=="f2f") sendMessage(note);
+}
+
+/* ============================================================
+   快捷气泡
+   ============================================================ */
+const QUICKS = ["🎲 换个话题","🤔 帮我想得更深","💬 我不知道怎么开口","✨ 给我一点鼓励","🔁 换种方式问"];
+function renderQuick(){
+  const q=$("#quick"); q.innerHTML="";
+  QUICKS.forEach(label=>{
+    const b=document.createElement("button"); b.className="chip"; b.textContent=label;
+    b.onclick=()=>{
+      if(label.includes("换个话题")) return drawTopic();
+      const map={ "帮我想得更深":"能帮我把刚才说的，往更深一层去想想吗？",
+        "我不知道怎么开口":"我有点不知道怎么表达，可以引导我一下吗？",
+        "给我一点鼓励":"我有点紧张，给我一点鼓励吧。",
+        "换种方式问":"这个问题我有点答不上来，可以换种方式问我吗？" };
+      const key=Object.keys(map).find(k=>label.includes(k));
+      if(key) sendMessage(map[key]);
+    };
+    q.appendChild(b);
+  });
+}
+
+/* ============================================================
+   面对面模式
+   ============================================================ */
+let f2fIdx=0;
+function openF2F(){
+  $("#f2f").classList.remove("hidden"); f2fIdx=0; renderF2F(); $("#flip").classList.remove("flipped");
+}
+function renderF2F(){
+  const t=ALL[f2fIdx];
+  $("#f2fGroup").textContent=t.group;
+  $("#f2fNum").textContent="问题 "+(t.g+1)+"-"+t.n;
+  $("#f2fText").textContent=t.t;
+  $("#f2fCounter").textContent=(f2fIdx+1)+" / "+ALL.length;
+}
+$("#flip").onclick=()=>$("#flip").classList.toggle("flipped");
+$("#f2fNext").onclick=e=>{e.stopPropagation(); f2fIdx=(f2fIdx+1)%ALL.length; $("#flip").classList.remove("flipped"); setTimeout(renderF2F,200);};
+$("#f2fPrev").onclick=e=>{e.stopPropagation(); f2fIdx=(f2fIdx-1+ALL.length)%ALL.length; $("#flip").classList.remove("flipped"); setTimeout(renderF2F,200);};
+$("#f2fClose").onclick=()=>{ $("#f2f").classList.add("hidden"); setMode("explore"); };
+
+/* ============================================================
+   模式切换
+   ============================================================ */
+function setMode(m){
+  S.mode=m;
+  document.querySelectorAll(".mode").forEach(el=>el.classList.toggle("active",el.dataset.mode===m));
+  if(m==="f2f"){ openF2F(); return; }
+  if(m==="rehearse" && S.messages.length===0){
+    kickoff("好，我们来练习把心里的话说出口。别紧张，慢慢来～");
+  }
+}
+document.querySelectorAll(".mode").forEach(el=> el.onclick=()=>setMode(el.dataset.mode));
+
+/* ============================================================
+   设置页逻辑
+   ============================================================ */
+function renderPresets(){
+  const box=$("#presets"); box.innerHTML="";
+  PRESETS.forEach(p=>{
+    const b=document.createElement("button"); b.className="preset"; b.textContent=p.name;
+    if(S.cfg.preset===p.id) b.classList.add("on");
+    b.onclick=()=>{ S.cfg.preset=p.id;
+      if(p.id!=="custom"){ $("#baseUrl").value=p.url; $("#model").value=p.model; }
+      renderPresets(); };
+    box.appendChild(b);
+  });
+}
+function openSettings(){
+  $("#settings").classList.remove("hidden");
+  $("#baseUrl").value=S.cfg.baseUrl||"";
+  $("#model").value=S.cfg.model||"";
+  $("#apiKey").value=S.cfg.apiKey||"";
+  $("#swTTS").classList.toggle("on", S.cfg.tts!==false);
+  $("#swAuto").classList.toggle("on", S.cfg.autoListen!==false);
+  renderPresets(); loadVoices();
+}
+$("#swTTS").onclick=function(){ this.classList.toggle("on"); };
+$("#swAuto").onclick=function(){ this.classList.toggle("on"); };
+
+$("#testBtn").onclick=async function(){
+  const st=$("#testStatus"); st.className="status"; st.textContent="测试中…";
+  const tmp={ baseUrl:$("#baseUrl").value.trim(), model:$("#model").value.trim(), apiKey:$("#apiKey").value.trim() };
+  if(!tmp.apiKey){ st.className="status err"; st.textContent="请先填 API Key"; return; }
+  try{
+    const url=(tmp.baseUrl||"https://api.openai.com/v1").replace(/\/$/,"")+"/chat/completions";
+    const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+tmp.apiKey},
+      body:JSON.stringify({model:tmp.model||"gpt-4o-mini",messages:[{role:"user",content:"说‘你好’两个字"}],max_tokens:10})});
+    if(r.ok){ st.className="status ok"; st.textContent="✅ 连接成功！可以保存啦"; }
+    else { const t=await r.text(); st.className="status err"; st.textContent="❌ "+r.status+" "+t.slice(0,80); }
+  }catch(e){ st.className="status err"; st.textContent="❌ "+e.message; }
+};
+
+$("#saveBtn").onclick=function(){
+  S.cfg.baseUrl=$("#baseUrl").value.trim();
+  S.cfg.model=$("#model").value.trim();
+  S.cfg.apiKey=$("#apiKey").value.trim();
+  S.cfg.tts=$("#swTTS").classList.contains("on");
+  S.cfg.autoListen=$("#swAuto").classList.contains("on");
+  S.cfg.voiceIdx=$("#voiceSel").value;
+  save();
+  S.demo = !S.cfg.apiKey;
+  $("#settings").classList.add("hidden");
+  if(S.messages.length===0) kickoff();
+  toast(S.cfg.apiKey?"设置已保存 ✨":"已进入演示模式");
+};
+$("#voiceSel").onchange=function(){ S.cfg.voiceIdx=this.value; };
+
+/* ============================================================
+   开场白
+   ============================================================ */
+function kickoff(custom){
+  const hi = custom || (S.cfg.apiKey
+    ? "嗨，我是小三六～ 今天想聊点什么都可以。要不，我先问你一个轻松的小问题？"
+    : "嗨，我是小三六～（现在是演示模式）填一个 API Key 我就能真正陪你聊啦。先随便和我说句话试试？");
+  addMsg("assistant", hi);
+  S.messages.push({role:"assistant",content:hi});
+  speak(hi, ()=> setState("idle","点麦克风，或打字和我聊～"));
+}
+
+/* ============================================================
+   交互绑定
+   ============================================================ */
+$("#micBtn").onclick=()=>{ if(recActive) stopListen(); else startListen(); };
+$("#sendBtn").onclick=()=>{ const v=$("#input").value.trim(); if(v){ $("#input").value=""; autoGrow(); sendMessage(v); } };
+$("#input").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); $("#sendBtn").click(); } });
+$("#input").addEventListener("input",autoGrow);
+function autoGrow(){ const t=$("#input"); t.style.height="auto"; t.style.height=Math.min(t.scrollHeight,96)+"px"; }
+$("#btn-deck").onclick=()=>drawTopic();
+$("#btn-settings").onclick=openSettings;
+
+$("#welcomeStart").onclick=()=>{ $("#welcome").classList.add("hidden"); openSettings(); };
+$("#welcomeDemo").onclick=()=>{ $("#welcome").classList.add("hidden"); S.demo=true; kickoff(); };
+
+function toast(msg){ const t=document.createElement("div"); t.className="toast"; t.textContent=msg;
+  document.body.appendChild(t); setTimeout(()=>t.remove(),2200); }
+
+/* ============================================================
+   初始化
+   ============================================================ */
+renderQuick();
+setState("idle");
+if(S.cfg.apiKey){ $("#welcome").classList.add("hidden"); kickoff(); }
+// 否则停留在欢迎页
+</script>
+</body>
+</html>
